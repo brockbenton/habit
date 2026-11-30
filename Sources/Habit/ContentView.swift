@@ -6,11 +6,11 @@ struct ContentView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                HabitListView()
                 CalendarView()
                 DayDetailView(date: ui.selected)
             }
             .padding(24)
+            .padding(.top, 4)
         }
         .background(Color(nsColor: .windowBackgroundColor))
     }
@@ -18,29 +18,41 @@ struct ContentView: View {
 
 // MARK: - Habit list
 
-struct HabitListView: View {
+struct AddHabitField: View {
     @EnvironmentObject private var store: Store
     @EnvironmentObject private var ui: UIState
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            SectionLabel("Habits")
-            ForEach(store.habits) { habit in
-                HabitRow(habit: habit)
+        HStack(spacing: 8) {
+            Image(systemName: "plus")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.tertiary)
+                .frame(width: 12)
+            TextField("Add habit", text: $ui.newName)
+                .textFieldStyle(.plain)
+                .padding(.leading, 12)
+                .onSubmit {
+                    store.add(ui.newName)
+                    ui.editing = true
+                    ui.newName = ""
+                }
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+struct StreakBadge: View {
+    let streak: Int
+    let color: Color
+
+    var body: some View {
+        if streak > 0 {
+            HStack(spacing: 3) {
+                Image(systemName: "flame.fill").font(.system(size: 10))
+                Text("\(streak)").font(.caption.weight(.medium)).monospacedDigit()
             }
-            HStack(spacing: 8) {
-                Image(systemName: "plus")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.tertiary)
-                    .frame(width: 16)
-                TextField("Add habit", text: $ui.newName)
-                    .textFieldStyle(.plain)
-                    .onSubmit {
-                        store.add(ui.newName)
-                        ui.newName = ""
-                    }
-            }
-            .padding(.vertical, 4)
+            .foregroundStyle(color)
+            .help("\(streak)-day streak")
         }
     }
 }
@@ -83,14 +95,7 @@ struct HabitRow: View {
                 set: { store.rename(habit.id, to: $0) }
             ))
             .textFieldStyle(.plain)
-            if streak > 0 {
-                HStack(spacing: 3) {
-                    Image(systemName: "flame.fill").font(.system(size: 10))
-                    Text("\(streak)").font(.caption.weight(.medium)).monospacedDigit()
-                }
-                .foregroundStyle(habit.color)
-                .help("\(streak)-day streak")
-            }
+            StreakBadge(streak: streak, color: habit.color)
             Button {
                 store.delete(habit.id)
             } label: {
@@ -301,22 +306,34 @@ struct ProgressDot: View {
 
 struct DayDetailView: View {
     @EnvironmentObject private var store: Store
+    @EnvironmentObject private var ui: UIState
     let date: Date
+
+    private var editing: Bool { ui.editing || store.habits.isEmpty }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
-                SectionLabel(date.formatted(.dateTime.weekday(.wide).day().month(.wide)))
+                SectionLabel(editing ? "Habits" : date.formatted(.dateTime.weekday(.wide).day().month(.wide)))
                 Spacer()
-                if !store.habits.isEmpty {
+                if !editing {
                     Text("\(store.completedCount(on: date)) of \(store.habits.count) done")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+                if !store.habits.isEmpty {
+                    Button(ui.editing ? "Done" : "Edit") { ui.editing.toggle() }
+                        .buttonStyle(.plain)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.leading, 6)
+                }
             }
-            if store.habits.isEmpty {
-                Text("Add a habit above to start tracking.")
-                    .foregroundStyle(.secondary)
+            if editing {
+                ForEach(store.habits) { habit in
+                    HabitRow(habit: habit)
+                }
+                AddHabitField()
             } else {
                 ForEach(store.habits) { habit in
                     DayHabitRow(habit: habit, date: date)
@@ -354,6 +371,7 @@ struct DayHabitRow: View {
                     .strikethrough(isDone, color: .secondary)
                     .foregroundStyle(isDone ? .secondary : .primary)
                 Spacer()
+                StreakBadge(streak: store.streak(for: habit.id), color: habit.color)
             }
             .padding(.vertical, 7)
             .padding(.horizontal, 12)

@@ -137,4 +137,5 @@ final class UIState: ObservableObject {
     @Published var newName = ""
     @Published var hoveredHabit: UUID?
     @Published var pickerHabit: UUID?
+    @Published var editing = false
 }
