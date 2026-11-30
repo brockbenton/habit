@@ -1,7 +1,6 @@
 # Habit
 
 A minimal native macOS habit tracker. SwiftUI, no accounts, no network.
-Data lives in `~/Library/Application Support/Habit/data.json`.
 
 ## Build
 
