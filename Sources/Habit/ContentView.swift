@@ -1,0 +1,243 @@
+import SwiftUI
+
+struct ContentView: View {
+    @EnvironmentObject private var ui: UIState
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 28) {
+                HabitListView()
+                CalendarView()
+                DayDetailView(date: ui.selected)
+            }
+            .padding(24)
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+}
+
+// MARK: - Habit list
+
+struct HabitListView: View {
+    @EnvironmentObject private var store: Store
+    @EnvironmentObject private var ui: UIState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            SectionLabel("Habits")
+            ForEach(store.habits) { habit in
+                HabitRow(habit: habit)
+            }
+            HStack(spacing: 8) {
+                Image(systemName: "plus")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.tertiary)
+                    .frame(width: 16)
+                TextField("Add habit", text: $ui.newName)
+                    .textFieldStyle(.plain)
+                    .onSubmit {
+                        store.add(ui.newName)
+                        ui.newName = ""
+                    }
+            }
+            .padding(.vertical, 4)
+        }
+    }
+}
+
+struct HabitRow: View {
+    @EnvironmentObject private var store: Store
+    @EnvironmentObject private var ui: UIState
+    let habit: HabitItem
+    private var hovering: Bool { ui.hoveredHabit == habit.id }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(.tertiary)
+                .frame(width: 4, height: 4)
+                .frame(width: 16)
+            TextField("Habit", text: Binding(
+                get: { habit.name },
+                set: { store.rename(habit.id, to: $0) }
+            ))
+            .textFieldStyle(.plain)
+            Button {
+                store.delete(habit.id)
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .opacity(hovering ? 1 : 0)
+            .help("Delete habit")
+        }
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+        .onHover { inside in
+            if inside { ui.hoveredHabit = habit.id } else if ui.hoveredHabit == habit.id { ui.hoveredHabit = nil }
+        }
+    }
+}
+
+// MARK: - Calendar
+
+struct CalendarView: View {
+    @EnvironmentObject private var store: Store
+    @EnvironmentObject private var ui: UIState
+
+    private var cal: Calendar { .current }
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 0), count: 7)
+
+    var body: some View {
+        VStack(spacing: 12) {
+            HStack {
+                Text(ui.month.formatted(.dateTime.month(.wide).year()))
+                    .font(.title3.weight(.semibold))
+                Spacer()
+                HStack(spacing: 14) {
+                    navButton("chevron.left") { shift(-1) }
+                    Button("Today") {
+                        ui.month = cal.dateInterval(of: .month, for: .now)!.start
+                        ui.selected = cal.startOfDay(for: .now)
+                    }
+                    .buttonStyle(.plain)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    navButton("chevron.right") { shift(1) }
+                }
+            }
+
+            LazyVGrid(columns: columns, spacing: 0) {
+                ForEach(Array(weekdaySymbols.enumerated()), id: \.offset) { _, s in
+                    Text(s)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.tertiary)
+                        .padding(.bottom, 6)
+                }
+                ForEach(Array(gridDays.enumerated()), id: \.offset) { _, day in
+                    if let day {
+                        DayCell(date: day, isSelected: cal.isDate(day, inSameDayAs: ui.selected))
+                            .onTapGesture { ui.selected = day }
+                    } else {
+                        Color.clear.frame(height: 44)
+                    }
+                }
+            }
+        }
+    }
+
+    private func navButton(_ icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.system(size: 12, weight: .semibold))
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+    }
+
+    private func shift(_ delta: Int) {
+        ui.month = cal.date(byAdding: .month, value: delta, to: ui.month)!
+    }
+
+    private var weekdaySymbols: [String] {
+        let s = cal.veryShortStandaloneWeekdaySymbols
+        let first = cal.firstWeekday - 1
+        return Array(s[first...] + s[..<first])
+    }
+
+    private var gridDays: [Date?] {
+        let range = cal.range(of: .day, in: .month, for: ui.month)!
+        let weekday = cal.component(.weekday, from: ui.month)
+        let lead = (weekday - cal.firstWeekday + 7) % 7
+        let days: [Date?] = range.map { cal.date(byAdding: .day, value: $0 - 1, to: ui.month) }
+        return Array(repeating: nil, count: lead) + days
+    }
+}
+
+struct DayCell: View {
+    @EnvironmentObject private var store: Store
+    let date: Date
+    let isSelected: Bool
+
+    var body: some View {
+        let isToday = Calendar.current.isDateInToday(date)
+        VStack(spacing: 5) {
+            Text("\(Calendar.current.component(.day, from: date))")
+                .font(.system(size: 13, weight: isToday ? .bold : .regular))
+                .foregroundStyle(isToday ? Color.accentColor : Color.primary)
+            ProgressDot(done: store.completedCount(on: date), total: store.habits.count)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 44)
+        .background(
+            RoundedRectangle(cornerRadius: 8)
+                .fill(isSelected ? Color.primary.opacity(0.08) : .clear)
+        )
+        .contentShape(Rectangle())
+    }
+}
+
+/// Empty ring → partial arc → filled dot when everything is done.
+struct ProgressDot: View {
+    let done: Int
+    let total: Int
+
+    var body: some View {
+        ZStack {
+            if total > 0 {
+                if done >= total {
+                    Circle().fill(Color.accentColor)
+                } else {
+                    Circle().stroke(Color.primary.opacity(0.12), lineWidth: 1.5)
+                    if done > 0 {
+                        Circle()
+                            .trim(from: 0, to: CGFloat(done) / CGFloat(total))
+                            .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                    }
+                }
+            }
+        }
+        .frame(width: 8, height: 8)
+    }
+}
+
+// MARK: - Day detail
+
+struct DayDetailView: View {
+    @EnvironmentObject private var store: Store
+    let date: Date
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionLabel(date.formatted(.dateTime.weekday(.wide).day().month(.wide)))
+            if store.habits.isEmpty {
+                Text("Add a habit above to start tracking.")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(store.habits) { habit in
+                    Toggle(habit.name.isEmpty ? "Untitled" : habit.name, isOn: Binding(
+                        get: { store.isDone(habit.id, on: date) },
+                        set: { store.set(habit.id, done: $0, on: date) }
+                    ))
+                    .toggleStyle(.checkbox)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct SectionLabel: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text.uppercased())
+            .font(.caption.weight(.semibold))
+            .tracking(0.8)
+            .foregroundStyle(.secondary)
+            .padding(.bottom, 4)
+    }
+}
