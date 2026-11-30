@@ -52,16 +52,45 @@ struct HabitRow: View {
     private var hovering: Bool { ui.hoveredHabit == habit.id }
 
     var body: some View {
+        let streak = store.streak(for: habit.id)
         HStack(spacing: 8) {
-            Circle()
-                .fill(.tertiary)
-                .frame(width: 4, height: 4)
-                .frame(width: 16)
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(.tertiary)
+                .frame(width: 12)
+                .opacity(hovering ? 1 : 0)
+                .draggable(habit.id.uuidString) {
+                    Text(habit.name).padding(6)
+                }
+                .help("Drag to reorder")
+            Button {
+                ui.pickerHabit = habit.id
+            } label: {
+                Circle().fill(habit.color).frame(width: 9, height: 9)
+                    .frame(width: 16, height: 16)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Change colour")
+            .popover(isPresented: Binding(
+                get: { ui.pickerHabit == habit.id },
+                set: { if !$0 && ui.pickerHabit == habit.id { ui.pickerHabit = nil } }
+            ), arrowEdge: .bottom) {
+                HabitColorPicker(habit: habit)
+            }
             TextField("Habit", text: Binding(
                 get: { habit.name },
                 set: { store.rename(habit.id, to: $0) }
             ))
             .textFieldStyle(.plain)
+            if streak > 0 {
+                HStack(spacing: 3) {
+                    Image(systemName: "flame.fill").font(.system(size: 10))
+                    Text("\(streak)").font(.caption.weight(.medium)).monospacedDigit()
+                }
+                .foregroundStyle(habit.color)
+                .help("\(streak)-day streak")
+            }
             Button {
                 store.delete(habit.id)
             } label: {
@@ -78,6 +107,38 @@ struct HabitRow: View {
         .onHover { inside in
             if inside { ui.hoveredHabit = habit.id } else if ui.hoveredHabit == habit.id { ui.hoveredHabit = nil }
         }
+        .dropDestination(for: String.self) { items, _ in
+            guard let str = items.first, let dragged = UUID(uuidString: str) else { return false }
+            store.move(dragged, to: habit.id)
+            return true
+        }
+    }
+}
+
+struct HabitColorPicker: View {
+    @EnvironmentObject private var store: Store
+    @EnvironmentObject private var ui: UIState
+    let habit: HabitItem
+
+    var body: some View {
+        let columns = Array(repeating: GridItem(.fixed(22), spacing: 8), count: 5)
+        LazyVGrid(columns: columns, spacing: 8) {
+            ForEach(Array(Palette.colors.enumerated()), id: \.offset) { index, color in
+                Button {
+                    store.setColor(habit.id, to: index)
+                    ui.pickerHabit = nil
+                } label: {
+                    Circle().fill(color)
+                        .frame(width: 20, height: 20)
+                        .overlay(
+                            Circle().stroke(Color.primary.opacity(habit.colorIndex == index ? 0.7 : 0), lineWidth: 2)
+                                .padding(-3)
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(14)
     }
 }
 
@@ -195,7 +256,7 @@ struct DayDots: View {
                 ForEach(0..<((habits.count + perRow - 1) / perRow), id: \.self) { row in
                     HStack(spacing: 3) {
                         ForEach(habits[(row * perRow)..<min(habits.count, (row + 1) * perRow)]) { habit in
-                            dot(store.isDone(habit.id, on: date))
+                            dot(store.isDone(habit.id, on: date), habit.color)
                         }
                     }
                 }
@@ -203,10 +264,10 @@ struct DayDots: View {
         }
     }
 
-    private func dot(_ isDone: Bool) -> some View {
+    private func dot(_ isDone: Bool, _ color: Color) -> some View {
         Circle()
-            .fill(isDone ? Color.accentColor : .clear)
-            .overlay(Circle().stroke(isDone ? Color.accentColor : Color.primary.opacity(0.18), lineWidth: 1))
+            .fill(isDone ? color : .clear)
+            .overlay(Circle().stroke(isDone ? color : color.opacity(0.35), lineWidth: 1))
             .frame(width: 6, height: 6)
     }
 }
@@ -279,9 +340,9 @@ struct DayHabitRow: View {
             HStack(spacing: 12) {
                 ZStack {
                     Circle()
-                        .fill(isDone ? Color.accentColor : .clear)
+                        .fill(isDone ? habit.color : .clear)
                     Circle()
-                        .stroke(isDone ? Color.accentColor : Color.primary.opacity(0.3), lineWidth: 1.5)
+                        .stroke(isDone ? habit.color : habit.color.opacity(0.45), lineWidth: 1.5)
                     if isDone {
                         Image(systemName: "checkmark")
                             .font(.system(size: 10, weight: .bold))
@@ -298,7 +359,7 @@ struct DayHabitRow: View {
             .padding(.horizontal, 12)
             .background(
                 RoundedRectangle(cornerRadius: 8)
-                    .fill(isDone ? Color.accentColor.opacity(0.10) : Color.primary.opacity(0.04))
+                    .fill(isDone ? habit.color.opacity(0.12) : Color.primary.opacity(0.04))
             )
             .contentShape(Rectangle())
         }
