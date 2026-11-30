@@ -166,7 +166,7 @@ struct DayCell: View {
             Text("\(Calendar.current.component(.day, from: date))")
                 .font(.system(size: 13, weight: isToday ? .bold : .regular))
                 .foregroundStyle(isToday ? Color.accentColor : Color.primary)
-            ProgressDot(done: store.completedCount(on: date), total: store.habits.count)
+            DayDots(date: date)
         }
         .frame(maxWidth: .infinity)
         .frame(height: 44)
@@ -175,6 +175,30 @@ struct DayCell: View {
                 .fill(isSelected ? Color.primary.opacity(0.08) : .clear)
         )
         .contentShape(Rectangle())
+    }
+}
+
+/// One dot per habit: filled = done, hollow = not done. Falls back to a
+/// single progress ring when there are too many habits to fit.
+struct DayDots: View {
+    @EnvironmentObject private var store: Store
+    let date: Date
+
+    var body: some View {
+        if store.habits.count > 5 {
+            ProgressDot(done: store.completedCount(on: date), total: store.habits.count)
+        } else {
+            HStack(spacing: 3) {
+                ForEach(store.habits) { habit in
+                    let isDone = store.isDone(habit.id, on: date)
+                    Circle()
+                        .fill(isDone ? Color.accentColor : .clear)
+                        .overlay(Circle().stroke(isDone ? Color.accentColor : Color.primary.opacity(0.18), lineWidth: 1))
+                        .frame(width: 6, height: 6)
+                }
+            }
+            .frame(height: 8)
+        }
     }
 }
 
@@ -211,21 +235,66 @@ struct DayDetailView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            SectionLabel(date.formatted(.dateTime.weekday(.wide).day().month(.wide)))
+            HStack(alignment: .firstTextBaseline) {
+                SectionLabel(date.formatted(.dateTime.weekday(.wide).day().month(.wide)))
+                Spacer()
+                if !store.habits.isEmpty {
+                    Text("\(store.completedCount(on: date)) of \(store.habits.count) done")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
             if store.habits.isEmpty {
                 Text("Add a habit above to start tracking.")
                     .foregroundStyle(.secondary)
             } else {
                 ForEach(store.habits) { habit in
-                    Toggle(habit.name.isEmpty ? "Untitled" : habit.name, isOn: Binding(
-                        get: { store.isDone(habit.id, on: date) },
-                        set: { store.set(habit.id, done: $0, on: date) }
-                    ))
-                    .toggleStyle(.checkbox)
+                    DayHabitRow(habit: habit, date: date)
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct DayHabitRow: View {
+    @EnvironmentObject private var store: Store
+    let habit: HabitItem
+    let date: Date
+
+    var body: some View {
+        let isDone = store.isDone(habit.id, on: date)
+        Button {
+            store.set(habit.id, done: !isDone, on: date)
+        } label: {
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle()
+                        .fill(isDone ? Color.accentColor : .clear)
+                    Circle()
+                        .stroke(isDone ? Color.accentColor : Color.primary.opacity(0.3), lineWidth: 1.5)
+                    if isDone {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.white)
+                    }
+                }
+                .frame(width: 20, height: 20)
+                Text(habit.name.isEmpty ? "Untitled" : habit.name)
+                    .strikethrough(isDone, color: .secondary)
+                    .foregroundStyle(isDone ? .secondary : .primary)
+                Spacer()
+            }
+            .padding(.vertical, 7)
+            .padding(.horizontal, 12)
+            .background(
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(isDone ? Color.accentColor.opacity(0.10) : Color.primary.opacity(0.04))
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .animation(.easeOut(duration: 0.12), value: isDone)
     }
 }
 
