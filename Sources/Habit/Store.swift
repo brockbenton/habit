@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Combine
 import SwiftUI
 
@@ -10,6 +10,10 @@ struct HabitItem: Identifiable, Codable, Equatable {
     var id = UUID()
     var name: String
     var colorIndex: Int?
+    /// First day the habit exists (yyyy-MM-dd). Earlier days never show it.
+    var startDate: String?
+    /// Day it was archived. From then on it's hidden, but earlier days keep it.
+    var archivedOn: String?
 
     var color: Color { Palette.colors[(colorIndex ?? 0) % Palette.colors.count] }
 }
@@ -20,29 +24,89 @@ private struct Snapshot: Codable {
 }
 
 final class Store: ObservableObject {
-    @Published private(set) var habits: [HabitItem] = []
+    @Published private var all: [HabitItem] = []
     @Published private var done: [String: Set<UUID>] = [:]
 
-    private let fileURL: URL = {
+    /// Habits you currently have (not archived).
+    var habits: [HabitItem] { all.filter { $0.archivedOn == nil } }
+    var archived: [HabitItem] { all.filter { $0.archivedOn != nil } }
+
+    /// Habits that existed on `date`: started on or before it, not yet archived.
+    func habits(on date: Date) -> [HabitItem] {
+        let k = Self.key(date)
+        return all.filter { h in
+            (h.startDate ?? "0000-00-00") <= k && (h.archivedOn.map { k < $0 } ?? true)
+        }
+    }
+
+    // MARK: Files
+
+    static let directory: URL = {
         let dir = FileManager.default
             .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Habit", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("data.json")
+        return dir
     }()
+    private let fileURL = Store.directory.appendingPathComponent("data.json")
+    private let backupDir = Store.directory.appendingPathComponent("Backups", isDirectory: true)
 
     init() {
+        backupIfNeeded()
+        load()
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in self?.updateBadge() }
+        updateBadge()
+    }
+
+    private func load() {
+        guard FileManager.default.fileExists(atPath: fileURL.path) else { return }
         guard let data = try? Data(contentsOf: fileURL),
-              let snap = try? JSONDecoder().decode(Snapshot.self, from: data) else { return }
-        habits = snap.habits
-        done = snap.done
-        // Older data has no colours yet: assign by position.
-        if habits.contains(where: { $0.colorIndex == nil }) {
-            for i in habits.indices where habits[i].colorIndex == nil {
-                habits[i].colorIndex = i % Palette.colors.count
-            }
-            save()
+              let snap = try? JSONDecoder().decode(Snapshot.self, from: data) else {
+            // Unreadable file: set it aside instead of overwriting it later.
+            let aside = Store.directory.appendingPathComponent("data-unreadable-\(Int(Date().timeIntervalSince1970)).json")
+            try? FileManager.default.moveItem(at: fileURL, to: aside)
+            return
         }
+        all = snap.habits
+        done = snap.done
+        // Fill in anything older data lacks.
+        var changed = false
+        for i in all.indices {
+            if all[i].colorIndex == nil {
+                all[i].colorIndex = i % Palette.colors.count
+                changed = true
+            }
+            if all[i].startDate == nil {
+                // Earliest day it was ticked, otherwise today.
+                let id = all[i].id
+                all[i].startDate = done.filter { $0.value.contains(id) }.keys.min() ?? Self.key(.now)
+                changed = true
+            }
+        }
+        if changed { save() }
+    }
+
+    /// One copy of the data file per day, newest 14 kept.
+    private func backupIfNeeded() {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: fileURL.path) else { return }
+        try? fm.createDirectory(at: backupDir, withIntermediateDirectories: true)
+        let target = backupDir.appendingPathComponent("data-\(Self.key(.now)).json")
+        if !fm.fileExists(atPath: target.path) {
+            try? fm.copyItem(at: fileURL, to: target)
+        }
+        let backups = ((try? fm.contentsOfDirectory(atPath: backupDir.path)) ?? [])
+            .filter { $0.hasPrefix("data-") && $0.hasSuffix(".json") }
+            .sorted()
+        for old in backups.dropLast(14) {
+            try? fm.removeItem(at: backupDir.appendingPathComponent(old))
+        }
+    }
+
+    static func revealDataInFinder() {
+        NSWorkspace.shared.activateFileViewerSelecting([directory.appendingPathComponent("data.json")])
     }
 
     // MARK: Habits
@@ -52,19 +116,49 @@ final class Store: ObservableObject {
         guard !trimmed.isEmpty else { return }
         let used = Set(habits.compactMap(\.colorIndex))
         let color = Palette.colors.indices.first { !used.contains($0) } ?? habits.count % Palette.colors.count
-        habits.append(HabitItem(name: trimmed, colorIndex: color))
+        all.append(HabitItem(name: trimmed, colorIndex: color, startDate: Self.key(.now)))
+        save()
+    }
+
+    func rename(_ id: UUID, to name: String) {
+        guard let i = all.firstIndex(where: { $0.id == id }) else { return }
+        all[i].name = name
         save()
     }
 
     func setColor(_ id: UUID, to index: Int) {
-        guard let i = habits.firstIndex(where: { $0.id == id }) else { return }
-        habits[i].colorIndex = index
+        guard let i = all.firstIndex(where: { $0.id == id }) else { return }
+        all[i].colorIndex = index
         save()
     }
 
+    func archive(_ id: UUID) {
+        guard let i = all.firstIndex(where: { $0.id == id }) else { return }
+        all[i].archivedOn = Self.key(.now)
+        save()
+    }
+
+    func restore(_ id: UUID) {
+        guard let i = all.firstIndex(where: { $0.id == id }) else { return }
+        all[i].archivedOn = nil
+        save()
+    }
+
+    func deleteForever(_ id: UUID) {
+        all.removeAll { $0.id == id }
+        for key in done.keys { done[key]?.remove(id) }
+        save()
+    }
+
+    /// Reorders the visible habits; archived ones keep their slots.
     func move(from: Int, to: Int) {
-        guard from != to, habits.indices.contains(from), habits.indices.contains(to) else { return }
-        habits.move(fromOffsets: [from], toOffset: to > from ? to + 1 : to)
+        var active = habits
+        guard from != to, active.indices.contains(from), active.indices.contains(to) else { return }
+        active.move(fromOffsets: [from], toOffset: to > from ? to + 1 : to)
+        var next = active.makeIterator()
+        for i in all.indices where all[i].archivedOn == nil {
+            all[i] = next.next()!
+        }
         save()
     }
 
@@ -81,18 +175,6 @@ final class Store: ObservableObject {
         return count
     }
 
-    func rename(_ id: UUID, to name: String) {
-        guard let i = habits.firstIndex(where: { $0.id == id }) else { return }
-        habits[i].name = name
-        save()
-    }
-
-    func delete(_ id: UUID) {
-        habits.removeAll { $0.id == id }
-        for key in done.keys { done[key]?.remove(id) }
-        save()
-    }
-
     // MARK: Completions
 
     func isDone(_ id: UUID, on date: Date) -> Bool {
@@ -106,10 +188,10 @@ final class Store: ObservableObject {
         save()
     }
 
-    /// Completed count among the habits that currently exist.
+    /// Completed count among the habits that existed on that day.
     func completedCount(on date: Date) -> Int {
         guard let set = done[Self.key(date)] else { return 0 }
-        return habits.reduce(0) { $0 + (set.contains($1.id) ? 1 : 0) }
+        return habits(on: date).reduce(0) { $0 + (set.contains($1.id) ? 1 : 0) }
     }
 
     // MARK: Persistence
@@ -120,9 +202,18 @@ final class Store: ObservableObject {
     }
 
     private func save() {
-        let snap = Snapshot(habits: habits, done: done)
-        guard let data = try? JSONEncoder().encode(snap) else { return }
-        try? data.write(to: fileURL, options: .atomic)
+        let snap = Snapshot(habits: all, done: done)
+        if let data = try? JSONEncoder().encode(snap) {
+            try? data.write(to: fileURL, options: .atomic)
+        }
+        updateBadge()
+    }
+
+    /// Dock badge: habits still to do today.
+    func updateBadge() {
+        let today = habits(on: .now)
+        let left = today.count - completedCount(on: .now)
+        NSApplication.shared.dockTile.badgeLabel = (!today.isEmpty && left > 0) ? "\(left)" : nil
     }
 }
 
@@ -137,4 +228,36 @@ final class UIState: ObservableObject {
     @Published var dragOffset: CGFloat = 0
     @Published var pickerHabit: UUID?
     @Published var editing = false
+    @Published var undoID: UUID?
+    @Published var undoName = ""
+    private var undoTask: DispatchWorkItem?
+
+    func goToday() {
+        let cal = Calendar.current
+        selected = cal.startOfDay(for: .now)
+        month = cal.dateInterval(of: .month, for: .now)!.start
+    }
+
+    func shiftDay(by days: Int) {
+        let cal = Calendar.current
+        selected = cal.date(byAdding: .day, value: days, to: selected)!
+        month = cal.dateInterval(of: .month, for: selected)!.start
+    }
+
+    /// Archives a habit and offers an Undo for a few seconds.
+    func archive(_ habit: HabitItem, store: Store) {
+        store.archive(habit.id)
+        undoID = habit.id
+        undoName = habit.name.isEmpty ? "Untitled" : habit.name
+        undoTask?.cancel()
+        let task = DispatchWorkItem { [weak self] in self?.undoID = nil }
+        undoTask = task
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: task)
+    }
+
+    func undoArchive(store: Store) {
+        if let id = undoID { store.restore(id) }
+        undoID = nil
+        undoTask?.cancel()
+    }
 }

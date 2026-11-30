@@ -19,5 +19,22 @@ struct HabitApp: App {
         }
         .windowResizability(.contentMinSize)
         .defaultSize(width: 380, height: 740)
+        .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("Show Data in Finder") { Store.revealDataInFinder() }
+            }
+            CommandMenu("Go") {
+                Button("Today") { ui.goToday() }
+                    .keyboardShortcut("t")
+                Button("Previous Month") {
+                    ui.month = Calendar.current.date(byAdding: .month, value: -1, to: ui.month)!
+                }
+                .keyboardShortcut("[")
+                Button("Next Month") {
+                    ui.month = Calendar.current.date(byAdding: .month, value: 1, to: ui.month)!
+                }
+                .keyboardShortcut("]")
+            }
+        }
     }
 }

@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct ContentView: View {
+    @EnvironmentObject private var store: Store
     @EnvironmentObject private var ui: UIState
 
     var body: some View {
@@ -13,10 +14,82 @@ struct ContentView: View {
             .padding(.top, 4)
         }
         .background(Color(nsColor: .windowBackgroundColor))
+        .background(WindowFrameSaver())
+        .overlay(alignment: .bottom) {
+            if ui.undoID != nil {
+                UndoBanner()
+                    .padding(.bottom, 16)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: ui.undoID)
+        .onAppear { KeyShortcuts.install(store: store, ui: ui) }
     }
 }
 
-// MARK: - Habit list
+/// Remembers the window's size and position between launches.
+struct WindowFrameSaver: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async { view.window?.setFrameAutosaveName("HabitMainWindow") }
+        return view
+    }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+}
+
+struct UndoBanner: View {
+    @EnvironmentObject private var store: Store
+    @EnvironmentObject private var ui: UIState
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text("Archived \u{201C}\(ui.undoName)\u{201D}")
+                .lineLimit(1)
+            Button("Undo") { ui.undoArchive(store: store) }
+                .buttonStyle(.plain)
+                .fontWeight(.semibold)
+                .foregroundStyle(Color.accentColor)
+        }
+        .font(.callout)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(
+            Capsule()
+                .fill(Color(nsColor: .controlBackgroundColor))
+                .shadow(color: .black.opacity(0.25), radius: 8, y: 2)
+        )
+    }
+}
+
+/// ← → move a day, ↑ ↓ move a week, 1–9 tick that habit on the selected day.
+/// Ignored while a text field is being edited.
+enum KeyShortcuts {
+    private static var installed = false
+
+    static func install(store: Store, ui: UIState) {
+        guard !installed else { return }
+        installed = true
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            if NSApp.keyWindow?.firstResponder is NSText { return event }
+            guard event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+                  ui.pickerHabit == nil else { return event }
+            switch event.keyCode {
+            case 123: ui.shiftDay(by: -1)
+            case 124: ui.shiftDay(by: 1)
+            case 125: ui.shiftDay(by: 7)
+            case 126: ui.shiftDay(by: -7)
+            default:
+                let dayHabits = store.habits(on: ui.selected)
+                guard !ui.editing,
+                      let chars = event.charactersIgnoringModifiers, let n = Int(chars),
+                      (1...9).contains(n), n <= dayHabits.count else { return event }
+                let habit = dayHabits[n - 1]
+                store.set(habit.id, done: !store.isDone(habit.id, on: ui.selected), on: ui.selected)
+            }
+            return nil
+        }
+    }
+}
 
 struct AddHabitField: View {
     @EnvironmentObject private var store: Store
@@ -126,7 +199,7 @@ struct HabitRow: View {
             .textFieldStyle(.plain)
             StreakBadge(streak: store.streak(for: habit.id), color: habit.color)
             Button {
-                store.delete(habit.id)
+                ui.archive(habit, store: store)
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 10, weight: .semibold))
@@ -304,7 +377,7 @@ struct DayDots: View {
     private let perRow = 5
 
     var body: some View {
-        let habits = store.habits
+        let habits = store.habits(on: date)
         if habits.count > perRow * 2 {
             ProgressDot(done: store.completedCount(on: date), total: habits.count)
         } else {
@@ -360,6 +433,7 @@ struct DayDetailView: View {
     @EnvironmentObject private var ui: UIState
     let date: Date
 
+    private var dayHabits: [HabitItem] { store.habits(on: date) }
     private var editing: Bool { ui.editing || store.habits.isEmpty }
 
     var body: some View {
@@ -367,8 +441,8 @@ struct DayDetailView: View {
             HStack(alignment: .firstTextBaseline) {
                 SectionLabel(editing ? "Habits" : date.formatted(.dateTime.weekday(.wide).day().month(.wide)))
                 Spacer()
-                if !editing {
-                    Text("\(store.completedCount(on: date)) of \(store.habits.count) done")
+                if !editing && !dayHabits.isEmpty {
+                    Text("\(store.completedCount(on: date)) of \(dayHabits.count) done")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -387,13 +461,51 @@ struct DayDetailView: View {
                     }
                 }
                 AddHabitField()
+                if !store.archived.isEmpty {
+                    SectionLabel("Archived")
+                        .padding(.top, 14)
+                    ForEach(store.archived) { habit in
+                        ArchivedRow(habit: habit)
+                    }
+                }
+            } else if dayHabits.isEmpty {
+                Text("No habits were being tracked on this day.")
+                    .foregroundStyle(.secondary)
             } else {
-                ForEach(store.habits) { habit in
+                ForEach(dayHabits) { habit in
                     DayHabitRow(habit: habit, date: date)
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct ArchivedRow: View {
+    @EnvironmentObject private var store: Store
+    let habit: HabitItem
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Circle().fill(habit.color.opacity(0.4)).frame(width: 9, height: 9)
+                .frame(width: 20)
+            Text(habit.name.isEmpty ? "Untitled" : habit.name)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Button { store.restore(habit.id) } label: {
+                Image(systemName: "arrow.uturn.backward")
+            }
+            .buttonStyle(.plain)
+            .help("Restore")
+            Button { store.deleteForever(habit.id) } label: {
+                Image(systemName: "trash")
+            }
+            .buttonStyle(.plain)
+            .help("Delete forever (removes its history)")
+        }
+        .font(.system(size: 12))
+        .foregroundStyle(.secondary)
+        .padding(.vertical, 5)
     }
 }
 
