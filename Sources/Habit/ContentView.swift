@@ -57,23 +57,52 @@ struct StreakBadge: View {
     }
 }
 
+/// Height of one row in the edit list; drag maths relies on it being fixed.
+private let rowPitch: CGFloat = 34
+
 struct HabitRow: View {
     @EnvironmentObject private var store: Store
     @EnvironmentObject private var ui: UIState
     let habit: HabitItem
-    private var hovering: Bool { ui.hoveredHabit == habit.id }
+    let index: Int
+
+    private var isDragging: Bool { ui.dragID == habit.id }
+
+    /// Slot the dragged row would land in right now.
+    private var dragTarget: Int {
+        let moved = Int((ui.dragOffset / rowPitch).rounded())
+        return min(max(ui.dragFrom + moved, 0), store.habits.count - 1)
+    }
+
+    /// Vertical offset: the dragged row follows the cursor, the rows it
+    /// passes over slide out of the way.
+    private var yOffset: CGFloat {
+        guard ui.dragID != nil else { return 0 }
+        if isDragging { return ui.dragOffset }
+        let from = ui.dragFrom, to = dragTarget
+        if from < to, index > from, index <= to { return -rowPitch }
+        if from > to, index >= to, index < from { return rowPitch }
+        return 0
+    }
 
     var body: some View {
-        let streak = store.streak(for: habit.id)
         HStack(spacing: 8) {
             Image(systemName: "line.3.horizontal")
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(.tertiary)
-                .frame(width: 12)
-                .opacity(hovering ? 1 : 0)
-                .draggable(habit.id.uuidString) {
-                    Text(habit.name).padding(6)
-                }
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(isDragging ? .secondary : .tertiary)
+                .frame(width: 20, height: rowPitch)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 2, coordinateSpace: .global)
+                        .onChanged { value in
+                            if ui.dragID != habit.id {
+                                ui.dragID = habit.id
+                                ui.dragFrom = index
+                            }
+                            ui.dragOffset = value.translation.height
+                        }
+                        .onEnded { _ in finishDrag() }
+                )
                 .help("Drag to reorder")
             Button {
                 ui.pickerHabit = habit.id
@@ -95,27 +124,49 @@ struct HabitRow: View {
                 set: { store.rename(habit.id, to: $0) }
             ))
             .textFieldStyle(.plain)
-            StreakBadge(streak: streak, color: habit.color)
+            StreakBadge(streak: store.streak(for: habit.id), color: habit.color)
             Button {
                 store.delete(habit.id)
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.secondary)
+                    .frame(width: 16, height: 16)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .opacity(hovering ? 1 : 0)
             .help("Delete habit")
         }
-        .padding(.vertical, 4)
-        .contentShape(Rectangle())
-        .onHover { inside in
-            if inside { ui.hoveredHabit = habit.id } else if ui.hoveredHabit == habit.id { ui.hoveredHabit = nil }
+        .padding(.horizontal, isDragging ? 8 : 0)
+        .frame(height: rowPitch)
+        .background(
+            RoundedRectangle(cornerRadius: 8)
+                .fill(isDragging ? Color(nsColor: .controlBackgroundColor) : .clear)
+                .shadow(color: .black.opacity(isDragging ? 0.25 : 0), radius: 8, y: 2)
+        )
+        .offset(y: yOffset)
+        .zIndex(isDragging ? 1 : 0)
+        .animation(isDragging ? nil : .easeOut(duration: 0.16), value: yOffset)
+    }
+
+    private func finishDrag() {
+        let from = ui.dragFrom, to = dragTarget
+        // Commit the new order without animation, then keep the row where the
+        // cursor left it and ease it into its slot.
+        var t = Transaction(animation: nil)
+        t.disablesAnimations = true
+        withTransaction(t) {
+            store.move(from: from, to: to)
+            ui.dragOffset -= CGFloat(to - from) * rowPitch
+            ui.dragFrom = to
         }
-        .dropDestination(for: String.self) { items, _ in
-            guard let str = items.first, let dragged = UUID(uuidString: str) else { return false }
-            store.move(dragged, to: habit.id)
-            return true
+        withAnimation(.easeOut(duration: 0.18)) {
+            ui.dragOffset = 0
+        }
+        // Release the drag state once the settle animation has finished.
+        let id = habit.id
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+            if ui.dragID == id && ui.dragOffset == 0 { ui.dragID = nil }
         }
     }
 }
@@ -330,8 +381,10 @@ struct DayDetailView: View {
                 }
             }
             if editing {
-                ForEach(store.habits) { habit in
-                    HabitRow(habit: habit)
+                VStack(spacing: 0) {
+                    ForEach(Array(store.habits.enumerated()), id: \.element.id) { index, habit in
+                        HabitRow(habit: habit, index: index)
+                    }
                 }
                 AddHabitField()
             } else {

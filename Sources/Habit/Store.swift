@@ -62,11 +62,8 @@ final class Store: ObservableObject {
         save()
     }
 
-    /// Moves a habit into the position currently held by `target`.
-    func move(_ id: UUID, to target: UUID) {
-        guard id != target,
-              let from = habits.firstIndex(where: { $0.id == id }),
-              let to = habits.firstIndex(where: { $0.id == target }) else { return }
+    func move(from: Int, to: Int) {
+        guard from != to, habits.indices.contains(from), habits.indices.contains(to) else { return }
         habits.move(fromOffsets: [from], toOffset: to > from ? to + 1 : to)
         save()
     }
@@ -135,7 +132,9 @@ final class UIState: ObservableObject {
     @Published var selected = Calendar.current.startOfDay(for: .now)
     @Published var month = Calendar.current.dateInterval(of: .month, for: .now)!.start
     @Published var newName = ""
-    @Published var hoveredHabit: UUID?
+    @Published var dragID: UUID?
+    @Published var dragFrom = 0
+    @Published var dragOffset: CGFloat = 0
     @Published var pickerHabit: UUID?
     @Published var editing = false
 }
