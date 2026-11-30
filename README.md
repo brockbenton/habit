@@ -1,10 +1,14 @@
 # Habit
 
-A minimal native macOS habit tracker. SwiftUI, no accounts, no network.
+A minimal habit tracker for macOS. Local only, no accounts.
 
-## Build
+## Install
 
-Needs only the Xcode Command Line Tools (macOS 14+).
+```
+xcode-select --install
+git clone https://github.com/brockbenton/habit
+cd habit
+./build.sh install
+```
 
-    ./build.sh            # produces build/Habit.app
-    ./build.sh install    # also copies it to /Applications
+Then open **Habit** from Spotlight. Requires macOS 14+.
