@@ -121,7 +121,7 @@ struct CalendarView: View {
                         DayCell(date: day, isSelected: cal.isDate(day, inSameDayAs: ui.selected))
                             .onTapGesture { ui.selected = day }
                     } else {
-                        Color.clear.frame(height: 44)
+                        Color.clear.frame(height: 50)
                     }
                 }
             }
@@ -169,7 +169,7 @@ struct DayCell: View {
             DayDots(date: date)
         }
         .frame(maxWidth: .infinity)
-        .frame(height: 44)
+        .frame(height: 50)
         .background(
             RoundedRectangle(cornerRadius: 8)
                 .fill(isSelected ? Color.primary.opacity(0.08) : .clear)
@@ -178,27 +178,36 @@ struct DayCell: View {
     }
 }
 
-/// One dot per habit: filled = done, hollow = not done. Falls back to a
-/// single progress ring when there are too many habits to fit.
+/// One dot per habit: filled = done, hollow = not done. Dots wrap into rows
+/// of 5 (up to 10); beyond that, falls back to a single progress ring.
 struct DayDots: View {
     @EnvironmentObject private var store: Store
     let date: Date
 
+    private let perRow = 5
+
     var body: some View {
-        if store.habits.count > 5 {
-            ProgressDot(done: store.completedCount(on: date), total: store.habits.count)
+        let habits = store.habits
+        if habits.count > perRow * 2 {
+            ProgressDot(done: store.completedCount(on: date), total: habits.count)
         } else {
-            HStack(spacing: 3) {
-                ForEach(store.habits) { habit in
-                    let isDone = store.isDone(habit.id, on: date)
-                    Circle()
-                        .fill(isDone ? Color.accentColor : .clear)
-                        .overlay(Circle().stroke(isDone ? Color.accentColor : Color.primary.opacity(0.18), lineWidth: 1))
-                        .frame(width: 6, height: 6)
+            VStack(spacing: 3) {
+                ForEach(0..<((habits.count + perRow - 1) / perRow), id: \.self) { row in
+                    HStack(spacing: 3) {
+                        ForEach(habits[(row * perRow)..<min(habits.count, (row + 1) * perRow)]) { habit in
+                            dot(store.isDone(habit.id, on: date))
+                        }
+                    }
                 }
             }
-            .frame(height: 8)
         }
+    }
+
+    private func dot(_ isDone: Bool) -> some View {
+        Circle()
+            .fill(isDone ? Color.accentColor : .clear)
+            .overlay(Circle().stroke(isDone ? Color.accentColor : Color.primary.opacity(0.18), lineWidth: 1))
+            .frame(width: 6, height: 6)
     }
 }
 
