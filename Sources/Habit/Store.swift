@@ -57,6 +57,9 @@ final class Store: ObservableObject {
         NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in self?.updateBadge() }
+        NotificationCenter.default.addObserver(
+            forName: .NSCalendarDayChanged, object: nil, queue: .main
+        ) { [weak self] _ in self?.updateBadge() }
         updateBadge()
     }
 
@@ -231,6 +234,24 @@ final class UIState: ObservableObject {
     @Published var undoID: UUID?
     @Published var undoName = ""
     private var undoTask: DispatchWorkItem?
+    private var lastToday = Calendar.current.startOfDay(for: .now)
+
+    init() {
+        // Roll forward when midnight passes, or when the app wakes after the date changed.
+        let roll: (Notification) -> Void = { [weak self] _ in self?.rollOverIfNeeded() }
+        NotificationCenter.default.addObserver(forName: .NSCalendarDayChanged, object: nil, queue: .main, using: roll)
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main, using: roll)
+    }
+
+    /// If the user was viewing "today" when the day changed, move to the new today.
+    private func rollOverIfNeeded() {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: .now)
+        guard today != lastToday else { return }
+        let wasViewingToday = selected == lastToday
+        lastToday = today
+        if wasViewingToday { goToday() }
+    }
 
     func goToday() {
         let cal = Calendar.current
