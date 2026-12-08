@@ -5,13 +5,31 @@ struct ContentView: View {
     @EnvironmentObject private var ui: UIState
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
-                CalendarView()
-                DayDetailView(date: ui.selected)
+        Group {
+            if ui.showNotes {
+                NotesView()
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 28) {
+                        CalendarView()
+                        DayDetailView(date: ui.selected)
+                    }
+                    .padding(24)
+                    .padding(.top, 4)
+                }
             }
-            .padding(24)
-            .padding(.top, 4)
+        }
+        // The switcher lives in the native title bar; macOS blurs content under it as you scroll.
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                HStack(spacing: 2) {
+                    ModeTab(title: "Habits", icon: "checkmark.circle", active: !ui.showNotes) { ui.showNotes = false }
+                    ModeTab(title: "Notes", icon: "note.text", active: ui.showNotes) { ui.showNotes = true }
+                }
+                .padding(2)
+                .background(Capsule().fill(Color.primary.opacity(0.07)))
+                .animation(.easeOut(duration: 0.15), value: ui.showNotes)
+            }
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .background(WindowFrameSaver())
@@ -24,6 +42,33 @@ struct ContentView: View {
         }
         .animation(.easeOut(duration: 0.2), value: ui.undoID)
         .onAppear { KeyShortcuts.install(store: store, ui: ui) }
+    }
+}
+
+struct ModeTab: View {
+    let title: String
+    let icon: String
+    let active: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: icon).font(.system(size: 11, weight: .medium))
+                Text(title).font(.system(size: 12, weight: .medium))
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+            .foregroundStyle(active ? Color.primary : Color.secondary)
+            .background(
+                Capsule()
+                    .fill(Color(nsColor: .controlBackgroundColor))
+                    .shadow(color: .black.opacity(0.15), radius: 1.5, y: 0.5)
+                    .opacity(active ? 1 : 0)
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -72,7 +117,7 @@ enum KeyShortcuts {
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             if NSApp.keyWindow?.firstResponder is NSText { return event }
             guard event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
-                  ui.pickerHabit == nil else { return event }
+                  ui.pickerHabit == nil, !ui.showNotes else { return event }
             switch event.keyCode {
             case 123: ui.shiftDay(by: -1)
             case 124: ui.shiftDay(by: 1)
@@ -511,43 +556,106 @@ struct ArchivedRow: View {
 
 struct DayHabitRow: View {
     @EnvironmentObject private var store: Store
+    @EnvironmentObject private var ui: UIState
     let habit: HabitItem
     let date: Date
 
     var body: some View {
         let isDone = store.isDone(habit.id, on: date)
-        Button {
-            store.set(habit.id, done: !isDone, on: date)
-        } label: {
-            HStack(spacing: 12) {
-                ZStack {
-                    Circle()
-                        .fill(isDone ? habit.color : .clear)
-                    Circle()
-                        .stroke(isDone ? habit.color : habit.color.opacity(0.45), lineWidth: 1.5)
-                    if isDone {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(.white)
+        let open = ui.expanded.contains(habit.id)
+        VStack(spacing: 6) {
+            HStack(spacing: 8) {
+                // Only the circle checks the habit off.
+                Button {
+                    store.set(habit.id, done: !isDone, on: date)
+                    if !isDone {
+                        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                    }
+                } label: {
+                    ZStack {
+                        Circle()
+                            .fill(isDone ? habit.color : .clear)
+                        Circle()
+                            .stroke(isDone ? habit.color : habit.color.opacity(0.45), lineWidth: 1.5)
+                        if isDone {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(.white)
+                                .transition(.scale(scale: 0.2).combined(with: .opacity))
+                        }
+                    }
+                    .frame(width: 20, height: 20)
+                    .scaleEffect(isDone ? 1 : 0.94)
+                    .animation(.spring(response: 0.28, dampingFraction: 0.5), value: isDone)
+                    .frame(width: 30, height: 30)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(isDone ? "Mark not done" : "Mark done")
+
+                // The rest of the row opens and closes the notes.
+                HStack(spacing: 8) {
+                    Text(habit.name.isEmpty ? "Untitled" : habit.name)
+                        .strikethrough(isDone, color: .secondary)
+                        .foregroundStyle(isDone ? .secondary : .primary)
+                    Spacer()
+                    StreakBadge(streak: store.streak(for: habit.id), color: habit.color)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 11, weight: .semibold))
+                        .rotationEffect(.degrees(open ? 180 : 0))
+                        .foregroundStyle(habit.notes == nil && !open ? Color.secondary.opacity(0.6) : habit.color)
+                        .frame(width: 20)
+                }
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    // One app-wide animation for both directions, so rows below glide too.
+                    withAnimation(.easeInOut(duration: 0.26)) {
+                        if open {
+                            ui.expanded.remove(habit.id)
+                        } else {
+                            ui.justOpened = habit.id
+                            ui.expanded.insert(habit.id)
+                        }
                     }
                 }
-                .frame(width: 20, height: 20)
-                Text(habit.name.isEmpty ? "Untitled" : habit.name)
-                    .strikethrough(isDone, color: .secondary)
-                    .foregroundStyle(isDone ? .secondary : .primary)
-                Spacer()
-                StreakBadge(streak: store.streak(for: habit.id), color: habit.color)
+                .help(open ? "Hide notes" : (habit.notes == nil ? "Add notes" : "Show notes"))
             }
-            .padding(.vertical, 7)
-            .padding(.horizontal, 12)
+            .padding(.leading, 6)
+            .padding(.trailing, 8)
+            .padding(.vertical, 3)
             .background(
                 RoundedRectangle(cornerRadius: 8)
                     .fill(isDone ? habit.color.opacity(0.12) : Color.primary.opacity(0.04))
             )
-            .contentShape(Rectangle())
+
+            if open {
+                PlainTextEditor(
+                    text: habit.notes ?? "",
+                    inset: 8,
+                    fontSize: 12,
+                    autoHeight: true,
+                    autofocus: ui.justOpened == habit.id
+                ) { store.setNotes(habit.id, to: $0) }
+                .overlay(alignment: .topLeading) {
+                    if (habit.notes ?? "").isEmpty {
+                        Text("Add a note\u{2026}")
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(.tertiary)
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 8)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .background(
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(Color.primary.opacity(0.04))
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
+            }
         }
-        .buttonStyle(.plain)
-        .animation(.easeOut(duration: 0.12), value: isDone)
+        .animation(.easeOut(duration: 0.15), value: isDone)
     }
 }
 

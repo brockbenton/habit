@@ -9,19 +9,31 @@ struct HabitApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var store = Store()
     @StateObject private var ui = UIState()
+    @StateObject private var notes = NoteStore()
 
     var body: some Scene {
         WindowGroup {
             ContentView()
                 .environmentObject(store)
                 .environmentObject(ui)
+                .environmentObject(notes)
                 .frame(minWidth: 340, minHeight: 620)
         }
         .windowResizability(.contentMinSize)
+        .windowToolbarStyle(.unified(showsTitle: false))
         .defaultSize(width: 380, height: 740)
         .commands {
             CommandGroup(replacing: .newItem) {
+                Button("Open Todo File\u{2026}") { notes.chooseFile(); ui.showNotes = true }
+                    .keyboardShortcut("o")
+                Button("Show Todo File in Finder") { notes.revealInFinder() }
                 Button("Show Data in Finder") { Store.revealDataInFinder() }
+            }
+            CommandMenu("View") {
+                Button("Habits") { ui.showNotes = false }
+                    .keyboardShortcut("1")
+                Button("Notes") { ui.showNotes = true }
+                    .keyboardShortcut("2")
             }
             CommandMenu("Go") {
                 Button("Today") { ui.goToday() }

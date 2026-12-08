@@ -1,6 +1,6 @@
 # Habit
 
-A minimal habit tracker for macOS. Local only, no accounts.
+A minimal habit tracker for macOS, with a plain Markdown notes editor. Local only, no accounts.
 
 ## Install
 
