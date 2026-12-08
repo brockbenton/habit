@@ -14,6 +14,8 @@ struct HabitItem: Identifiable, Codable, Equatable {
     var startDate: String?
     /// Day it was archived. From then on it's hidden, but earlier days keep it.
     var archivedOn: String?
+    /// Free-form Markdown (a plan, a checklist, cues) shown in the row's dropdown.
+    var notes: String?
 
     var color: Color { Palette.colors[(colorIndex ?? 0) % Palette.colors.count] }
 }
@@ -129,6 +131,12 @@ final class Store: ObservableObject {
         save()
     }
 
+    func setNotes(_ id: UUID, to text: String) {
+        guard let i = all.firstIndex(where: { $0.id == id }) else { return }
+        all[i].notes = text.isEmpty ? nil : text
+        save()
+    }
+
     func setColor(_ id: UUID, to index: Int) {
         guard let i = all.firstIndex(where: { $0.id == id }) else { return }
         all[i].colorIndex = index
@@ -231,6 +239,20 @@ final class UIState: ObservableObject {
     @Published var dragOffset: CGFloat = 0
     @Published var pickerHabit: UUID?
     @Published var editing = false
+    /// Tab and open dropdowns are remembered between launches.
+    @Published var showNotes = UserDefaults.standard.bool(forKey: "showNotes") {
+        didSet {
+            UserDefaults.standard.set(showNotes, forKey: "showNotes")
+            justOpened = nil
+        }
+    }
+    @Published var expanded: Set<UUID> = Set(
+        (UserDefaults.standard.stringArray(forKey: "expandedHabits") ?? []).compactMap(UUID.init)
+    ) {
+        didSet { UserDefaults.standard.set(expanded.map(\.uuidString), forKey: "expandedHabits") }
+    }
+    /// The habit whose dropdown the user just opened (so it takes focus), as opposed to one restored at launch.
+    @Published var justOpened: UUID?
     @Published var undoID: UUID?
     @Published var undoName = ""
     private var undoTask: DispatchWorkItem?
