@@ -295,9 +295,10 @@ struct HabitColorPicker: View {
     let habit: HabitItem
 
     var body: some View {
-        let columns = Array(repeating: GridItem(.fixed(22), spacing: 8), count: 5)
+        let columns = Array(repeating: GridItem(.fixed(22), spacing: 8), count: 6)
         LazyVGrid(columns: columns, spacing: 8) {
-            ForEach(Array(Palette.colors.enumerated()), id: \.offset) { index, color in
+            ForEach(Palette.order, id: \.self) { index in
+                let color = Palette.colors[index]
                 Button {
                     store.setColor(habit.id, to: index)
                     ui.pickerHabit = nil

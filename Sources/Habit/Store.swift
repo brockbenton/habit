@@ -3,7 +3,31 @@ import Combine
 import SwiftUI
 
 enum Palette {
-    static let colors: [Color] = [.blue, .green, .orange, .pink, .purple, .teal, .red, .indigo, .mint, .yellow]
+    // Habits store an index into this list, so only append; each slot keeps the
+    // hue it had originally (purple → fuchsia, indigo → violet, mint → lime).
+    static let colors: [Color] = [
+        hex(0x3B82F6), //  0 blue
+        hex(0x22C55E), //  1 green
+        hex(0xF97316), //  2 orange
+        hex(0xEC4899), //  3 pink
+        hex(0xD946EF), //  4 fuchsia
+        hex(0x14B8A6), //  5 teal
+        hex(0xEF4444), //  6 red
+        hex(0x8B5CF6), //  7 violet
+        hex(0x84CC16), //  8 lime
+        hex(0xEAB308), //  9 yellow
+        hex(0x0EA5E9), // 10 sky
+        hex(0x64748B), // 11 slate
+    ]
+
+    /// Indices in rainbow order, for the picker and for new habits.
+    static let order = [6, 2, 9, 8, 1, 5, 10, 0, 7, 4, 3, 11]
+
+    private static func hex(_ v: UInt32) -> Color {
+        Color(red: Double((v >> 16) & 0xFF) / 255,
+              green: Double((v >> 8) & 0xFF) / 255,
+              blue: Double(v & 0xFF) / 255)
+    }
 }
 
 struct HabitItem: Identifiable, Codable, Equatable {
@@ -120,7 +144,7 @@ final class Store: ObservableObject {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return }
         let used = Set(habits.compactMap(\.colorIndex))
-        let color = Palette.colors.indices.first { !used.contains($0) } ?? habits.count % Palette.colors.count
+        let color = Palette.order.first { !used.contains($0) } ?? Palette.order[habits.count % Palette.order.count]
         all.append(HabitItem(name: trimmed, colorIndex: color, startDate: Self.key(.now)))
         save()
     }
