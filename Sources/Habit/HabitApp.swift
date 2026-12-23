@@ -10,6 +10,7 @@ struct HabitApp: App {
     @StateObject private var store = Store()
     @StateObject private var ui = UIState()
     @StateObject private var notes = NoteStore()
+    @StateObject private var updater = Updater()
 
     var body: some Scene {
         WindowGroup {
@@ -17,12 +18,16 @@ struct HabitApp: App {
                 .environmentObject(store)
                 .environmentObject(ui)
                 .environmentObject(notes)
+                .environmentObject(updater)
                 .frame(minWidth: 340, minHeight: 620)
         }
         .windowResizability(.contentMinSize)
         .windowToolbarStyle(.unified(showsTitle: false))
         .defaultSize(width: 380, height: 740)
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates\u{2026}") { updater.checkManually() }
+            }
             CommandGroup(replacing: .newItem) {
                 Button("Open Todo File\u{2026}") { notes.chooseFile(); ui.showNotes = true }
                     .keyboardShortcut("o")

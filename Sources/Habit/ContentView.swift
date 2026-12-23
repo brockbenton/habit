@@ -3,6 +3,7 @@ import SwiftUI
 struct ContentView: View {
     @EnvironmentObject private var store: Store
     @EnvironmentObject private var ui: UIState
+    @EnvironmentObject private var updater: Updater
 
     var body: some View {
         Group {
@@ -34,13 +35,20 @@ struct ContentView: View {
         .background(Color(nsColor: .windowBackgroundColor))
         .background(WindowFrameSaver())
         .overlay(alignment: .bottom) {
-            if ui.undoID != nil {
-                UndoBanner()
-                    .padding(.bottom, 16)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            VStack(spacing: 8) {
+                if updater.state != .idle {
+                    UpdateBanner()
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                if ui.undoID != nil {
+                    UndoBanner()
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
             }
+            .padding(.bottom, 16)
         }
         .animation(.easeOut(duration: 0.2), value: ui.undoID)
+        .animation(.easeOut(duration: 0.2), value: updater.state)
         .onAppear { KeyShortcuts.install(store: store, ui: ui) }
     }
 }
@@ -80,6 +88,42 @@ struct WindowFrameSaver: NSViewRepresentable {
         return view
     }
     func updateNSView(_ nsView: NSView, context: Context) {}
+}
+
+struct UpdateBanner: View {
+    @EnvironmentObject private var updater: Updater
+
+    var body: some View {
+        HStack(spacing: 12) {
+            switch updater.state {
+            case .available:
+                Text("Update available")
+                Button("Install") { updater.update() }
+                    .buttonStyle(.plain)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Color.accentColor)
+            case .updating:
+                ProgressView().controlSize(.small)
+                Text("Updating\u{2026}")
+            case .failed:
+                Text("Update failed")
+                Button("Details") { updater.showFailure() }
+                    .buttonStyle(.plain)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Color.accentColor)
+            case .idle:
+                EmptyView()
+            }
+        }
+        .font(.callout)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(
+            Capsule()
+                .fill(Color(nsColor: .controlBackgroundColor))
+                .shadow(color: .black.opacity(0.25), radius: 8, y: 2)
+        )
+    }
 }
 
 struct UndoBanner: View {

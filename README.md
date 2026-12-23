@@ -12,3 +12,7 @@ cd habit
 ```
 
 Then open **Habit** from Spotlight. Requires macOS 14+.
+
+## Updates
+
+Habit checks this repo for new commits and shows an **Update available** banner. Click **Install** to pull, rebuild, and relaunch, or use **Habit → Check for Updates…**. Keep the cloned folder where it is; the app updates from it.

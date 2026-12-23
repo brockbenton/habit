@@ -11,6 +11,9 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Habit"
 cp Info.plist "$APP/Contents/Info.plist"
+# Lets the app update itself from this checkout (see Updater.swift).
+plutil -insert HabitSourceDir -string "$PWD" "$APP/Contents/Info.plist"
+plutil -insert HabitCommit -string "$(git rev-parse HEAD 2>/dev/null || true)" "$APP/Contents/Info.plist"
 
 mkdir -p build
 swift scripts/make-icon.swift build
